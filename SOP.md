@@ -104,7 +104,7 @@ Edit `~/whisper-server/whisper-server.env`:
 | `WHISPER_COMPUTE_TYPE` | `float16` | Use `int8_float16` on a smaller GPU |
 | `WHISPER_IDLE_TIMEOUT` | `120` | Seconds idle before the process exits and frees VRAM. `0` keeps it loaded forever. |
 | `WHISPER_BATCH_SIZE` | `8` | Batched inference size. 8 to 16 fits 12 GB. |
-| `WHISPER_MAX_PARALLEL` | `3` | Concurrent jobs. Also passed to the model as `num_workers`. |
+| `WHISPER_MAX_PARALLEL` | `3` | Concurrent jobs without diarization. Also passed to the model as `num_workers`. A diarized job always runs alone (section 11). |
 | `WHISPER_DIARIZE_MODEL` | `pyannote/speaker-diarization-community-1` | Default diarization pipeline |
 | `WHISPER_HOST` / `WHISPER_PORT` | `0.0.0.0` / `9000` | Only used when run outside systemd |
 | `HF_TOKEN` | your token | Needed for the gated diarization models |
@@ -235,7 +235,7 @@ Clients depend on these exact shapes. Keep them stable.
 
 * `GET /health` returns `{model, device, compute_type, model_loaded, idle_seconds, idle_timeout, gpu, batch_size_config, batch_size_now, max_parallel_config, max_parallel_now, diarize_available, diarize_model}`. `gpu` **must be an object** `{device, total_mb, free_mb, used_mb}`, because clients call `gpu.get("device")`.
 * `POST /transcribe` is multipart. File field `file`. Form fields: `formats` (csv of `txt,srt,vtt,json`), `word_timestamps`, `vad_filter`, `diarize` (each `true`/`false`), `job_id` (hex), optional `language`, optional `diarize_model`. Returns `{duration, language, is_english, formats{fmt: text}, translated, formats_translated{fmt: text} or null, diarized, num_speakers, diarize_seconds}`.
-* `POST /cancel` (form field `job_id`) cancels that job. The cancelled request returns HTTP **499** `{"cancelled": true}`.
+* `POST /cancel` (form field `job_id`) cancels that job. The cancelled request returns HTTP **499** `{"cancelled": true}`. This is the only way to stop a job. If a client dies or is killed without calling it, the server keeps transcribing that file to the end and holds its VRAM the whole time. `transcribe-remote.py` calls `/cancel` on the first Ctrl+C (SIGINT), so stop a client with Ctrl+C or `kill -INT`, never `kill` or `kill -9`.
 
 The `json` format holds `{language, duration, segments: [{start, end, text, speaker?, words: [{start, end, word, speaker?}]}]}`.
 
@@ -244,6 +244,14 @@ The `json` format holds `{language, duration, segments: [{start, end, text, spea
 1. Pass 1, `task="transcribe"`, language auto detected. This is always the raw transcript in the spoken language.
 2. If the detected language is not English, pass 2, `task="translate"`, produces English.
 3. If `diarize=true`, pyannote runs once and its labels are applied to both passes. `num_speakers` comes from the diarization's own label set, not from how many speakers won a segment.
+
+### Concurrency
+
+Plain jobs run up to `WHISPER_MAX_PARALLEL` at once. A job with `diarize=true` takes every slot, so it runs alone and later jobs queue behind it. A second lock (`_diar_gate`) makes diarized jobs take the slots one job at a time, so two of them cannot each hold part of the slots and deadlock.
+
+Why: large-v3 plus pyannote on a 12 GB RTX 3060 uses about 6 to 7.5 GB for one diarized job. Three diarized jobs at once failed with `CUDA failed with error out of memory` (measured 2026-11-04, batch size 8). Queued requests have no client timeout (`transcribe-remote.py` posts with `timeout=None`), so running two clients against the server is safe: the second one uploads while the first transcribes, then waits.
+
+`max_parallel_now` in `/health` counts jobs that are actually running, not queued ones.
 
 ### Anti repetition settings
 
@@ -291,11 +299,15 @@ Only fastapi, uvicorn and numpy load at process start, so the socket answers in 
 | Output repeats one phrase many times | Batched pipeline without safeguards | Section 11 settings |
 | Clients time out from the laptop, fine locally | Firewall, or the box moved IP | Section 8 |
 | CUDA OOM | Batch too large, or another GPU job running (llama.cpp etc.) | Lower `WHISPER_BATCH_SIZE`, or stop the other job |
+| CUDA OOM with several diarized jobs at once | Server older than the diarize gate (section 11) | Deploy the current `server.py` |
+| `max_parallel_now` higher than the number of clients you are running | A killed client's job is still running on the server | Wait for it to finish, or restart the service. Stop clients with Ctrl+C next time |
+| `CUDA failed with error no CUDA-capable device is detected`, while `/health` answers | The driver lost the GPU (common after suspend/resume, or on the integrated GPU) | Check `nvidia-smi`. If it lists no GPU, reboot. If it does, restart the service |
 
 ## 14. Known dead ends
 
 Recorded so nobody walks them again.
 
+* **Raising client parallelism with diarization on.** Running 3 diarized jobs at once on 12 GB ran out of VRAM. The server now runs diarized jobs one at a time; do not remove that gate to go faster.
 * **System Python 3.14.** Several dependencies had no wheels. Pin the venv to 3.12.
 * **Re-pinning torch after installing pyannote.** pyannote.audio 4.0.4 pulls torch up to 2.12 (CUDA 13 build). It looks like it should break CTranslate2, but the venv keeps `nvidia-cublas-cu12` (`libcublas.so.12`), so GPU inference still works. Do not fight it; the lock file captures the working combination.
 * **`large-v3-turbo` as default.** Faster, but transcription only. It silently cannot translate.

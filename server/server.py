@@ -65,6 +65,10 @@ _last_activity: float | None = None   # time of last HTTP request (drives idle e
 _gpu_name = "?"
 
 _sem = threading.Semaphore(MAX_PARALLEL)
+# A diarized job holds every _sem slot, so it runs alone: whisper large-v3 plus
+# pyannote needs most of a 12 GB card, and 3 diarized jobs at once ran out of
+# VRAM. _diar_gate queues diarized jobs so two cannot each hold part of _sem.
+_diar_gate = threading.Lock()
 _active = 0
 _active_lock = threading.Lock()
 
@@ -471,7 +475,14 @@ async def transcribe(
 
         def work() -> dict:
             global _active
-            with _sem:
+            slots = MAX_PARALLEL if want_diar else 1
+            if want_diar:
+                with _diar_gate:
+                    for _ in range(slots):
+                        _sem.acquire()
+            else:
+                _sem.acquire()
+            try:
                 with _active_lock:
                     _active += 1
                 try:
@@ -487,6 +498,9 @@ async def transcribe(
                 finally:
                     with _active_lock:
                         _active -= 1
+            finally:
+                for _ in range(slots):
+                    _sem.release()
 
         try:
             result = await run_in_threadpool(work)
