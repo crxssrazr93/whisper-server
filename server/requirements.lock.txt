@@ -1,4 +1,4 @@
-# Known good package set captured from the working razr93 venv (Python 3.12) on 2026-10-16.
+# Known good package set captured from the working venv of the reference box (Python 3.12) on 2026-10-16.
 # Install with: uv pip install -r requirements.lock.txt
 aiohappyeyeballs==2.6.2
 aiohttp==3.13.5

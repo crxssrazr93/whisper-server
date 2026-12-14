@@ -6,7 +6,7 @@ machine with Python 3.9+ and run it.
 
 Usage:
     python3 transcribe-remote.py audio1.mp3 audio2.wav ...
-    python3 transcribe-remote.py --server http://192.168.2.186:9000 *.mp3
+    python3 transcribe-remote.py --server http://<box-ip>:9000 *.mp3
     python3 transcribe-remote.py --formats txt,srt --language en podcast.m4a
 
 The script:
@@ -36,7 +36,7 @@ import urllib.parse
 import uuid
 from pathlib import Path
 
-DEFAULT_SERVER = os.environ.get("WHISPER_SERVER", "http://192.168.2.186:9000")
+DEFAULT_SERVER = os.environ.get("WHISPER_SERVER", "http://localhost:9000")
 #ALL_FORMATS = ["txt", "srt", "vtt", "json"]
 ALL_FORMATS = ["txt"]
 

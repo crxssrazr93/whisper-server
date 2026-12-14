@@ -1,5 +1,8 @@
 # whisper-server
 
+> [!NOTE]
+> This server is no longer developed. Since November 2026 its replacement is [texzel-ms](https://github.com/Texzel/texzel-ms), which picks a speech model for each language and also runs speaker labels, translation and text models on one GPU. The HTTP API is different, so the clients in this repo do not work with it. Everything here stays available for anyone who wants a small server with only faster-whisper.
+
 A self-hosted speech to text server for a home LAN. It runs **faster-whisper large-v3** on an NVIDIA GPU, exposes a small HTTP API on port 9000, and is **socket activated** by systemd, so it holds zero VRAM while idle and wakes on the first request.
 
 Any machine on the network can send it audio or video and get back a transcript (txt, srt, vtt, json with word timestamps), an automatic English translation when the source is not English, and optional speaker labels.
